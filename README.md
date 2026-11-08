@@ -32,6 +32,8 @@ The project uses Android Gradle Plugin 8.13.2 and Gradle 8.13. Open the project 
 
 Choose Russian or Japanese on first launch; you can switch languages from the home screen later. Open **Settings**, enter your API key, and save it. Start a guided lesson or free conversation. Type a message or tap the microphone to record one turn; tap the stop icon to send it. The transcript and reply are saved locally. Use **Listen** on an assistant reply to request speech audio.
 
+Once you've practiced, open **Review recent practice** from the home screen and tap **Summarize recent practice**. Yazik sends your last five sessions in the current language to the tutor model and saves a short overview, the new words you met (with readings, meanings, and examples), and English test phrases to translate. Reveal each answer, mark it **Got it** or **Not yet**, and tap the speaker icon to hear a word or answer. The latest review is stored locally, so reopening it costs nothing; refreshing makes one more text request.
+
 Text practice uses `gpt-6-luna`; voice input uses OpenAI transcription, and reply audio uses OpenAI speech generation. API usage is billed to the API account attached to the key. Audio usage is billed separately from normal text tokens. The app does not include a backend, sign-in, cloud sync, or built-in spending cap.
 
 ## Key and privacy notes

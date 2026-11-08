@@ -11,20 +11,25 @@ import com.yazik.app.data.LearningProgress
 import com.yazik.app.data.PracticeMessage
 import com.yazik.app.data.PracticeMode
 import com.yazik.app.data.PracticeLanguage
+import com.yazik.app.data.StudySummary
 import com.yazik.app.data.YazikDatabase
 import com.yazik.app.network.OpenAiClient
 import com.yazik.app.security.ApiKeyVault
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class AppScreen { LANGUAGE, HOME, CHAT, SETTINGS }
+enum class AppScreen { LANGUAGE, HOME, CHAT, SETTINGS, REVIEW }
 
 data class YazikUiState(
     val screen: AppScreen = AppScreen.LANGUAGE,
@@ -36,6 +41,7 @@ data class YazikUiState(
     val messages: List<PracticeMessage> = emptyList(),
     val conversations: List<Conversation> = emptyList(),
     val progress: LearningProgress = LearningProgress(),
+    val latestSummary: StudySummary? = null,
     val busy: Boolean = false,
     val error: String? = null
 )
@@ -44,7 +50,7 @@ class YazikViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("yazik_preferences", 0)
     private val savedLanguage = preferences.getString("language", null)
     private val database = Room.databaseBuilder(application, YazikDatabase::class.java, "yazik.db")
-        .addMigrations(MIGRATION_1_2)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
         .build()
     private val dao = database.practiceDao()
     private val keyVault = ApiKeyVault(application)
@@ -60,7 +66,18 @@ class YazikViewModel(application: Application) : AndroidViewModel(application) {
     )
     val state = _state.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeLatestSummary() = viewModelScope.launch {
+        _state.map { it.language }
+            .distinctUntilChanged()
+            .flatMapLatest { language -> dao.observeLatestSummary(language.code).map { language to it } }
+            .collect { (language, summary) ->
+                _state.update { if (it.language == language) it.copy(latestSummary = summary) else it }
+            }
+    }
+
     init {
+        observeLatestSummary()
         viewModelScope.launch {
             combine(dao.observeConversations(), dao.observeProgress()) { conversations, progress ->
                 conversations to progress
@@ -85,6 +102,7 @@ class YazikViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openSettings() = _state.update { it.copy(screen = AppScreen.SETTINGS, error = null) }
     fun openHome() = _state.update { it.copy(screen = AppScreen.HOME, error = null) }
+    fun openReview() = _state.update { it.copy(screen = AppScreen.REVIEW, error = null) }
     fun clearError() = _state.update { it.copy(error = null) }
     fun showError(message: String) = _state.update { it.copy(error = message) }
 
@@ -194,6 +212,43 @@ class YazikViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun summarizeRecentPractice() {
+        if (_state.value.busy) return
+        if (!keyVault.hasKey()) {
+            _state.update { it.copy(screen = AppScreen.SETTINGS, error = "Add your OpenAI API key to create a review.") }
+            return
+        }
+        val language = _state.value.language
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, error = null) }
+            try {
+                val sessions = dao.getRecentPracticedConversations(language.code, REVIEW_SESSION_LIMIT)
+                    .map { it to dao.getMessages(it.id) }
+                    .reversed()
+                if (sessions.isEmpty()) {
+                    showError("Practice a little ${language.englishName} first, then come back for a review.")
+                    return@launch
+                }
+                val review = api.summarize(language, sessions)
+                dao.saveSummary(
+                    StudySummary(
+                        id = UUID.randomUUID().toString(),
+                        language = language.code,
+                        createdAt = System.currentTimeMillis(),
+                        conversationCount = sessions.size,
+                        overview = review.overview,
+                        wordsJson = review.wordsJson,
+                        phrasesJson = review.phrasesJson
+                    )
+                )
+            } catch (error: Exception) {
+                showError(error.message ?: "Couldn't create a review. Check your connection and try again.")
+            } finally {
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
     suspend fun createSpeech(text: String): File = api.speech(text)
 
     fun finishConversation() {
@@ -241,6 +296,15 @@ class YazikViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private const val REVIEW_SESSION_LIMIT = 5
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS study_summaries (id TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL, createdAt INTEGER NOT NULL, conversationCount INTEGER NOT NULL, overview TEXT NOT NULL, wordsJson TEXT NOT NULL, phrasesJson TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_summaries_language ON study_summaries (language)")
+            }
+        }
+
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE conversations ADD COLUMN language TEXT NOT NULL DEFAULT 'ru'")

@@ -13,6 +13,7 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import org.json.JSONArray
 
 enum class PracticeMode(val label: String) {
     GUIDED("Guided lesson"),
@@ -65,6 +66,34 @@ data class LearningProgress(
     val lastActivityAt: Long? = null
 )
 
+@Entity(tableName = "study_summaries", indices = [Index("language")])
+data class StudySummary(
+    @PrimaryKey val id: String,
+    val language: String,
+    val createdAt: Long,
+    val conversationCount: Int,
+    val overview: String,
+    val wordsJson: String,
+    val phrasesJson: String
+)
+
+data class StudyWord(val term: String, val reading: String, val meaning: String, val example: String)
+
+data class TestPhrase(val prompt: String, val answer: String, val hint: String)
+
+fun StudySummary.words(): List<StudyWord> = jsonObjects(wordsJson).map {
+    StudyWord(it.optString("term"), it.optString("reading"), it.optString("meaning"), it.optString("example"))
+}.filter { it.term.isNotBlank() }
+
+fun StudySummary.phrases(): List<TestPhrase> = jsonObjects(phrasesJson).map {
+    TestPhrase(it.optString("prompt"), it.optString("answer"), it.optString("hint"))
+}.filter { it.prompt.isNotBlank() && it.answer.isNotBlank() }
+
+private fun jsonObjects(json: String) = runCatching {
+    val array = JSONArray(json)
+    (0 until array.length()).mapNotNull(array::optJSONObject)
+}.getOrDefault(emptyList())
+
 @Dao
 interface PracticeDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
@@ -99,11 +128,20 @@ interface PracticeDao {
 
     @Query("SELECT * FROM learning_progress WHERE language = :language LIMIT 1")
     suspend fun getProgress(language: String): LearningProgress?
+
+    @Query("SELECT * FROM conversations WHERE language = :language AND EXISTS (SELECT 1 FROM messages WHERE messages.conversationId = conversations.id AND messages.role = 'user') ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun getRecentPracticedConversations(language: String, limit: Int): List<Conversation>
+
+    @Query("SELECT * FROM study_summaries WHERE language = :language ORDER BY createdAt DESC LIMIT 1")
+    fun observeLatestSummary(language: String): Flow<StudySummary?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSummary(summary: StudySummary)
 }
 
 @Database(
-    entities = [Conversation::class, PracticeMessage::class, LearningProgress::class],
-    version = 2,
+    entities = [Conversation::class, PracticeMessage::class, LearningProgress::class, StudySummary::class],
+    version = 3,
     exportSchema = false
 )
 abstract class YazikDatabase : RoomDatabase() {

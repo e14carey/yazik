@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
@@ -66,6 +67,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,7 +90,14 @@ import com.yazik.app.data.Conversation
 import com.yazik.app.data.PracticeMessage
 import com.yazik.app.data.PracticeMode
 import com.yazik.app.data.PracticeLanguage
+import com.yazik.app.data.StudySummary
+import com.yazik.app.data.StudyWord
+import com.yazik.app.data.TestPhrase
+import com.yazik.app.data.phrases
+import com.yazik.app.data.words
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
@@ -154,6 +163,15 @@ private fun YazikApp(viewModel: YazikViewModel) {
                 onLanguageChange = viewModel::chooseLanguage,
                 onStart = viewModel::startConversation,
                 onResume = viewModel::resumeConversation,
+                onReview = viewModel::openReview,
+                modifier = Modifier.padding(padding)
+            )
+            AppScreen.REVIEW -> ReviewScreen(
+                state = state,
+                onBack = viewModel::openHome,
+                onSummarize = viewModel::summarizeRecentPractice,
+                onSpeak = viewModel::createSpeech,
+                onError = viewModel::showError,
                 modifier = Modifier.padding(padding)
             )
             AppScreen.SETTINGS -> SettingsScreen(
@@ -184,6 +202,7 @@ private fun HomeScreen(
     onLanguageChange: (PracticeLanguage) -> Unit,
     onStart: (PracticeMode) -> Unit,
     onResume: (Conversation) -> Unit,
+    onReview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -255,6 +274,13 @@ private fun HomeScreen(
 
         val languageConversations = state.conversations.filter { it.language == language.code }
         if (languageConversations.isNotEmpty()) {
+            PracticeModeCard(
+                title = "Review recent practice",
+                description = "A summary of your last sessions, with the new words you met and phrases to test yourself on.",
+                eyebrow = "WORDS & TEST PHRASES",
+                action = "Open review  →",
+                onClick = onReview
+            )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.History, contentDescription = null, tint = Leaf, modifier = Modifier.size(19.dp))
@@ -303,7 +329,7 @@ private fun BrandMark() {
 }
 
 @Composable
-private fun PracticeModeCard(title: String, description: String, eyebrow: String, onClick: () -> Unit) {
+private fun PracticeModeCard(title: String, description: String, eyebrow: String, onClick: () -> Unit, action: String = "Start practicing  →") {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
@@ -314,7 +340,7 @@ private fun PracticeModeCard(title: String, description: String, eyebrow: String
             Text(eyebrow, color = Leaf, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(description, style = MaterialTheme.typography.bodyMedium, color = Muted)
-            Text("Start practicing  →", style = MaterialTheme.typography.labelLarge, color = Leaf, fontWeight = FontWeight.SemiBold)
+            Text(action, style = MaterialTheme.typography.labelLarge, color = Leaf, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -393,6 +419,146 @@ private fun SettingsScreen(
             Text("Tutor model: GPT-6 Luna", style = MaterialTheme.typography.bodyMedium, color = Muted)
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun ReviewScreen(
+    state: YazikUiState,
+    onBack: () -> Unit,
+    onSummarize: () -> Unit,
+    onSpeak: suspend (String) -> File,
+    onError: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var speakingText by remember { mutableStateOf<String?>(null) }
+    val summary = state.latestSummary
+    fun speak(text: String) {
+        speakingText = text
+        scope.launch {
+            try {
+                val audio = onSpeak(text)
+                playAudio(context, audio) { speakingText = null }
+            } catch (error: Exception) {
+                speakingText = null
+                onError(error.message ?: "Couldn't play this phrase.")
+            }
+        }
+    }
+
+    Column(modifier.fillMaxSize().padding(horizontal = 22.dp)) {
+        ScreenHeader(title = "Review", onBack = onBack)
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(17.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = PaleGreen), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.School, contentDescription = null, tint = Leaf)
+                        Text("Recent ${state.language.englishName} practice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    if (summary != null) {
+                        Text(
+                            "From ${summary.conversationCount} session${if (summary.conversationCount == 1) "" else "s"} · ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(summary.createdAt))}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Muted
+                        )
+                        if (summary.overview.isNotBlank()) Text(summary.overview, color = Ink)
+                    } else {
+                        Text("Yazik will read your last few sessions and pull out the new words you met, plus phrases to test yourself on.", color = Muted)
+                    }
+                    Button(onClick = onSummarize, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                        if (state.busy) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            Text("  Reviewing your sessions…")
+                        } else {
+                            Text(if (summary == null) "Summarize recent practice" else "Refresh with latest practice")
+                        }
+                    }
+                }
+            }
+
+            if (summary != null) {
+                val words = remember(summary.id) { summary.words() }
+                val phrases = remember(summary.id) { summary.phrases() }
+                if (words.isNotEmpty()) {
+                    Text("New words", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    words.forEach { word -> WordCard(word, speaking = speakingText == word.term, onSpeak = { speak(word.term) }) }
+                }
+                if (phrases.isNotEmpty()) {
+                    PhraseQuiz(summary, phrases, speakingText = speakingText, onSpeak = ::speak)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun WordCard(word: StudyWord, speaking: Boolean, onSpeak: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(word.term, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
+                    if (word.reading.isNotBlank()) Text(word.reading, style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+                IconButton(onClick = onSpeak, enabled = !speaking) {
+                    Icon(Icons.Default.VolumeUp, contentDescription = "Listen to ${word.term}", tint = if (speaking) Muted else Leaf)
+                }
+            }
+            Text(word.meaning, style = MaterialTheme.typography.bodyLarge, color = Ink)
+            if (word.example.isNotBlank()) Text(word.example, style = MaterialTheme.typography.bodyMedium, color = Muted)
+        }
+    }
+}
+
+@Composable
+private fun PhraseQuiz(summary: StudySummary, phrases: List<TestPhrase>, speakingText: String?, onSpeak: (String) -> Unit) {
+    val revealed = remember(summary.id) { mutableStateMapOf<Int, Boolean>() }
+    val hinted = remember(summary.id) { mutableStateMapOf<Int, Boolean>() }
+    val results = remember(summary.id) { mutableStateMapOf<Int, Boolean>() }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Test yourself", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("${results.values.count { it }} / ${phrases.size} correct", style = MaterialTheme.typography.labelLarge, color = Leaf, fontWeight = FontWeight.SemiBold)
+    }
+    Text("Say or write each phrase in your head, then reveal the answer and mark how you did.", style = MaterialTheme.typography.bodyMedium, color = Muted)
+    phrases.forEachIndexed { index, phrase ->
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PHRASE ${index + 1}", color = Leaf, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text(phrase.prompt, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Ink)
+                if (hinted[index] == true && phrase.hint.isNotBlank()) Text("Hint: ${phrase.hint}", style = MaterialTheme.typography.bodyMedium, color = Muted)
+                if (revealed[index] == true) {
+                    Divider(color = Color(0xFFE5E8E1))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(phrase.answer, style = MaterialTheme.typography.titleMedium, color = Ink, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { onSpeak(phrase.answer) }, enabled = speakingText != phrase.answer) {
+                            Icon(Icons.Default.VolumeUp, contentDescription = "Listen to the answer", tint = if (speakingText == phrase.answer) Muted else Leaf)
+                        }
+                    }
+                    when (results[index]) {
+                        true -> Text("✓ Got it", color = Leaf, fontWeight = FontWeight.SemiBold)
+                        false -> Text("Not yet — try it again next time", color = Coral, fontWeight = FontWeight.SemiBold)
+                        null -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { results[index] = true }, modifier = Modifier.weight(1f)) { Text("Got it") }
+                            OutlinedButton(onClick = { results[index] = false }, modifier = Modifier.weight(1f)) { Text("Not yet") }
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { revealed[index] = true }, modifier = Modifier.weight(1f)) { Text("Show answer") }
+                        if (phrase.hint.isNotBlank() && hinted[index] != true) {
+                            OutlinedButton(onClick = { hinted[index] = true }, modifier = Modifier.weight(1f)) { Text("Hint") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (results.isNotEmpty()) {
+        TextButton(onClick = { revealed.clear(); hinted.clear(); results.clear() }) { Text("Start the test again") }
     }
 }
 
