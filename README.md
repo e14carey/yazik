@@ -1,6 +1,6 @@
 # Yazik
 
-Yazik is a personal Android Russian and Japanese practice app built with Kotlin and Jetpack Compose. It has guided beginner lessons, free conversation, typed and tap-to-speak turns, locally saved chat history, and separate on-device progress for each language.
+Yazik is a personal Android Russian practice app I built for myself to play around with Claude and Codex. Added the Japanese part later for family to play with. I use it almost everyday for 5-10 minutes of conversational practice.  Built with Kotlin and Jetpack Compose. It has guided beginner lessons, free conversation, typed and tap-to-speak turns, locally saved chat history, and separate on-device progress for each language.
 
 ## Screenshots
 
